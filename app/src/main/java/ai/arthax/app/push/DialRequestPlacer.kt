@@ -1,11 +1,14 @@
 package ai.arthax.app.push
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Bundle
+import android.telecom.TelecomManager
 import androidx.core.content.ContextCompat
 import ai.arthax.app.call.CallTracker
 import ai.arthax.app.data.local.prefs.AppSettings
@@ -69,6 +72,44 @@ class DialRequestPlacer @Inject constructor(
         }
     }
 
+    /**
+     * Dials at once, with nothing on this app's side to tap. For requests from the web CRM.
+     *
+     * Handed to the phone's own calling service rather than started as an ACTION_CALL
+     * activity like [place]: Android 10+ silently drops an activity started from the
+     * background, and a push normally finds the app there. The service picks the SIM the
+     * way the dialler does — the only one, or the default for calls — and shows the
+     * phone's SIM picker when there are two and no default.
+     *
+     * The CALL button's "Open the phone dialler" setting is not consulted: it is about that
+     * button, and the person who clicked in the browser has already said "call".
+     *
+     * False when the call could not be handed over; the caller then asks the rep instead.
+     */
+    @SuppressLint("MissingPermission") // Checked first, and a racing revoke is caught.
+    suspend fun placeNow(request: DialRequest): Boolean {
+        if (!canPlaceCalls()) return false
+        val telecom = context.getSystemService(TelecomManager::class.java) ?: return false
+
+        val lead = Lead(id = request.leadId, name = request.leadName, phoneNumber = request.phone)
+        val launch = callTracker.beginCall(lead, CallMode.DIRECT, request.source)
+        return try {
+            telecom.placeCall(launch.intent.data, Bundle())
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            callTracker.abandonCall("${e::class.java.simpleName}: ${e.message.orEmpty()}")
+            false
+        }
+    }
+
+    /** Ringing, dialling, talking or on hold. "Cannot tell" counts as busy. */
+    @SuppressLint("MissingPermission")
+    fun isLineBusy(): Boolean = runCatching {
+        context.getSystemService(TelecomManager::class.java).isInCall
+    }.getOrDefault(true)
+
     private suspend fun fallbackToDialler(lead: Lead, cause: Exception): Boolean = try {
         context.startActivity(
             Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", lead.phoneNumber, null))
@@ -81,6 +122,6 @@ class DialRequestPlacer @Inject constructor(
         false
     }
 
-    private fun canPlaceCalls(): Boolean =
+    fun canPlaceCalls(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
 }

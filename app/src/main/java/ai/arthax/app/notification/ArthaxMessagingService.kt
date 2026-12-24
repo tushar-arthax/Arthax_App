@@ -37,6 +37,7 @@ class ArthaxMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         val data = HashMap(message.data)
+        data[PushMessage.KEY_SENT_AT] = message.sentTime.toString()
 
         // A notification-only message (the backend's broadcast path sends one, with
         // `action=NEW_NOTIFICATION`) only reaches this callback while the app is on screen;

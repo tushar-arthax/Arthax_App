@@ -80,17 +80,31 @@ thread whose crash takes the call watcher with it. The old `action=DIAL_LEAD` /
 
 | `type` | Fields | On the phone |
 | --- | --- | --- |
-| `dial` | `lead_id`, `phone`, `lead_name`, `requested_by`, `request_id` | App on screen: confirm sheet (Call / Not now). Otherwise heads-up notification "Call *lead*" / "Requested by *name* from ArthaX" with **Call** and **Dismiss**. Call goes through `DialRequestActivity`, which records the request so the call is posted with `match_source=web`. De-duplicated on `request_id` (last 20). Always delivered; cannot be switched off. |
+| `dial` | `lead_id`, `phone`, `lead_name`, `requested_by`, `request_id` | Dials at once through `TelecomManager.placeCall`, app open or not, nothing to tap; posted with `match_source=web`. Android picks the SIM: the only one or the default for calls, and its own picker when there are two and no default. Asks first only when signed out or without the Phone permission, already on a call, the push is over 2 minutes old, or the number is a `*`/`#` code or not one phone number (`push/WebDialGate.kt`): confirm sheet with the app on screen, otherwise a heads-up notification with **Call** and **Dismiss**. De-duplicated on `request_id` (last 20), and on the number for 8 s. Send with high priority, or a sleeping phone gets it late. Always delivered; cannot be switched off. |
 | `lead_assigned` | `lead_id`, `lead_name`, `phone`, `assigned_by` | "New lead assigned: *name*" with a **Call** action (`match_source=click_to_call`); tap opens Leads with the number searched and the lead outlined. The list refreshes. |
 | `follow_up_due` | `lead_id`, `lead_name`, `phone`, `due_at` (ISO), `minutes_left` | Reminders channel: "Follow-up in N min: *name*", **Call** when a phone is present. Recorded in the reminded set so the on-device timer for the same follow-up stays quiet. |
 | `meeting_reminder` | `meeting_id`, `title`, `scheduled_at`, `minutes_left`, `lead_id?`, `phone?` | "Meeting in N min: *title*", **Call** when a phone is present; tap opens Leads. |
 | `notification` | `title`, `body`, `notification_type`, `entity_type?`, `entity_id?` | General channel, shown as given; tap opens the app. |
+| *(none)*, `action=NEW_NOTIFICATION` | `notification_id`, `title`, `message`, `notification_type`, `category`, `entity_type`, `entity_id`, `created_at`, `channel_id` | Every CRM notification the web bell shows (follow-ups, meetings, revenue, call alerts, credits, WhatsApp, support access, announcements), sent with a notification block on channel `arthax_<category>`. App closed: Android shows it. App open: shown by the app on the same channel and tag. Tap opens the lead / Meetings / Calls, or the Alerts tab, and marks it read. Follow-up and meeting ones obey the Reminders switch, the rest General. |
 | `sync_now` | `reason` | Enqueues a call-log reconcile through WorkManager and sends a heartbeat. Nothing shown. |
 | `config_updated` | `version` | Fetches the server config if this version differs. Nothing shown. |
 | `device_alert` | `health` (`warning`/`critical`), `message` | "Call tracking needs attention" + message; tap opens Settings. |
 
 Channels: `calls_from_crm` (high, sound + vibration), `leads` (default), `reminders`
 (high), `general` (default), alongside the existing call-tracking and uploads channels.
+CRM notifications get one channel per category under a "CRM notifications" group
+(`arthax_follow_up`, `arthax_meeting`, `arthax_revenue`, `arthax_call_alert`,
+`arthax_credits`, `arthax_whatsapp`, `arthax_support_access`, `arthax_announcement`,
+`arthax_other`; `push/CrmNotifications.kt`). The ids must match the backend's
+`channel_id`.
+
+**Alerts tab.** The CRM's notifications list, same as the web bell
+(`ui/notifications/`): category chips with unread counts, All / Unread / Read, date
+presets (today, yesterday, 7 / 30 days, this month), search, paging as the list scrolls,
+mark read, and mark all read for the current category and dates. The tab badge is the
+server's unread count (`GET /api/notifications/summary`), refreshed on resume, on push and
+on every read. Endpoints: `GET /api/notifications/feed`, `GET /api/notifications/summary`,
+`PATCH /api/notifications/{id}/read`, `POST /api/notifications/read-all`.
 Settings has switches for new leads, reminders and general (calls from the CRM are shown
 locked on), the push registration state, and a link to the system notification settings.
 No full-screen intents are used.
