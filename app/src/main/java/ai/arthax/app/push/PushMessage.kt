@@ -28,6 +28,8 @@ sealed interface PushMessage {
         val requestedBy: String,
         /** Server-side id of the click, for de-duplication. Null on the old contract. */
         val requestId: String?,
+        /** When Firebase accepted the push, epoch millis; see [KEY_SENT_AT]. Null when unknown. */
+        val sentAt: Long? = null,
     ) : PushMessage
 
     /** `lead_assigned`: a lead was (re)assigned to this rep. */
@@ -108,6 +110,12 @@ sealed interface PushMessage {
          */
         const val ACTION_NEW_NOTIFICATION = "NEW_NOTIFICATION"
 
+        /**
+         * Not part of the payload: the messaging service adds Firebase's own send time under
+         * this key, so a dial request that was held up on the way is recognised as old.
+         */
+        const val KEY_SENT_AT = "_sent_at"
+
         /** Null for anything that cannot be acted on. Never throws. */
         fun parse(data: Map<String, String>): PushMessage? {
             fun text(key: String): String = data[key]?.trim().orEmpty()
@@ -130,6 +138,7 @@ sealed interface PushMessage {
                         phone = phone,
                         requestedBy = text("requested_by"),
                         requestId = textOrNull("request_id"),
+                        sentAt = textOrNull(KEY_SENT_AT)?.toLongOrNull()?.takeIf { it > 0 },
                     )
                 }
 

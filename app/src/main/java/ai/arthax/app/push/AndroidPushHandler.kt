@@ -3,6 +3,7 @@ package ai.arthax.app.push
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import ai.arthax.app.data.local.prefs.AppSettings
+import ai.arthax.app.data.local.prefs.SecureTokenStore
 import ai.arthax.app.data.remote.dto.ApiTime
 import ai.arthax.app.data.repository.EventLogger
 import ai.arthax.app.data.repository.NotificationsRepository
@@ -27,6 +28,8 @@ import javax.inject.Singleton
 class AndroidPushHandler @Inject constructor(
     private val notifications: AppNotifications,
     private val dialRequests: DialRequests,
+    private val dialPlacer: DialRequestPlacer,
+    private val tokenStore: SecureTokenStore,
     private val leadsRefresh: LeadsRefreshSignal,
     private val followUps: FollowUpReminders,
     private val settings: AppSettings,
@@ -37,9 +40,13 @@ class AndroidPushHandler @Inject constructor(
     private val inbox: NotificationsRepository,
 ) : PushHandler {
 
+    private val webDialGate = WebDialGate()
+
     /**
-     * On screen: a confirm sheet in the app. Otherwise: a heads-up notification. Never
-     * both — a sheet and a notification for one click reads as two requests.
+     * Dials straight away. Only when [WebDialGate] says that would do harm, or the phone
+     * refuses the call, is the rep asked: a confirm sheet with the app on screen, a
+     * heads-up notification otherwise. Never both — a sheet and a notification for one
+     * click reads as two requests.
      */
     override suspend fun onDial(message: PushMessage.Dial) {
         val request = DialRequest(
@@ -61,6 +68,36 @@ class AndroidPushHandler @Inject constructor(
                 request.requestId?.let { "Request $it" },
             ).joinToString(". "),
         )
+
+        val decision = webDialGate.decide(
+            phone = request.phone,
+            sentAt = message.sentAt,
+            canPlaceCalls = tokenStore.isLoggedIn && dialPlacer.canPlaceCalls(),
+            lineBusy = dialPlacer.isLineBusy(),
+        )
+        when (decision) {
+            WebDialGate.Decision.Ignore -> {
+                logger.info(
+                    LogStage.CALL,
+                    "Same call request again, already dialling ${request.leadName}",
+                    leadId = request.leadId,
+                    leadName = request.leadName,
+                )
+                return
+            }
+
+            WebDialGate.Decision.CallNow -> {
+                if (dialPlacer.placeNow(request)) return
+                webDialGate.onNotPlaced()
+            }
+
+            is WebDialGate.Decision.Ask -> logger.info(
+                LogStage.CALL,
+                "Asking before calling ${request.leadName}: ${decision.reason}",
+                leadId = request.leadId,
+                leadName = request.leadName,
+            )
+        }
 
         if (isOnScreen() && dialRequests.offer(request)) return
         notifications.notifyDialRequest(request)

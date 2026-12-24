@@ -347,7 +347,8 @@ fun SettingsScreen(
             NotificationSwitch(
                 title = "Calls requested from CRM",
                 description = "Always on. When a colleague clicks Call on a lead in ArthaX, " +
-                    "this phone is asked to place the call — they are waiting on it.",
+                    "this phone calls the lead straight away. With two SIMs and no default " +
+                    "SIM for calls, your phone asks which one to use.",
                 checked = true,
                 enabled = false,
                 onChange = {},
